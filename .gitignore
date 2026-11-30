@@ -1,0 +1,21 @@
+# Ambiente Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Dati e artefatti pesanti: NON vanno su GitHub (si versiona solo la struttura)
+data/raw/*
+data/processed/*
+data/cache/*
+outputs/checkpoints/*
+!**/.gitkeep
+
+# I sample generati li selezioneremo a mano per il README (Modulo 5)
+outputs/samples/*
+
+# Notebook checkpoint, editor, OS
+.ipynb_checkpoints/
+.vscode/
+.DS_Store
+.env

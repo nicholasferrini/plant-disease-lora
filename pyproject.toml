@@ -1,0 +1,24 @@
+[project]
+name = "plant-lora"
+version = "0.1.0"
+description = "LoRA fine-tuning di FLUX.2 [klein] per immagini sintetiche di patologie fogliari"
+requires-python = ">=3.12"
+# torch NON è elencato qui: va installato a mano dall'indice ROCm (vedi README),
+# altrimenti pip potrebbe sovrascriverlo con la build CUDA/CPU di PyPI.
+dependencies = [
+    "diffusers>=0.43",
+    "transformers>=5.24",
+    "accelerate>=1.16",
+    "peft>=0.22",
+    "datasets",
+    "pillow",
+    "safetensors",
+    "pyyaml",
+]
+
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
