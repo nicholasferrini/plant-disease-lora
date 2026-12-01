@@ -11,10 +11,11 @@ IDEA IN PAROLE SEMPLICI
     il doppio delle varianti senza bisogno di nuove foto ("data augmentation").
 
 RISULTATO (in data/cache/)
-    latents.safetensors        -> "latents" e "latents_flip": (N, 128, 48, 48)
+    latents.safetensors        -> (train) "latents" e "latents_flip": (N, 128, 48, 48)
                                   già nel formato del pittore (blocchi 2x2 + normalizzati)
                                   "labels": (N,) 0 = sana, 1 = peronospora
-    latents_index.csv          -> riga i del tensore = quale file
+    latents_val.safetensors    -> stessa cosa per le foto di validazione
+    *_index.csv                -> riga i del tensore = quale file
     text_embeddings.safetensors -> "healthy", "downy_mildew", "empty": (1, 512, 7680) ciascuno
 
 Uso:
@@ -74,37 +75,38 @@ def encode(x: torch.Tensor) -> torch.Tensor:
     return (z - bn_mean) / bn_std
 
 
-files = sorted(SRC_DIR.glob("*.png"))
-all_lat, all_flip, all_labels = [], [], []
+def cache_folder(src_dir, out_name: str) -> None:
+    """Comprime tutte le foto di una cartella e salva latenti, specchiati ed etichette."""
+    files = sorted(src_dir.glob("*.png"))
+    all_lat, all_flip, all_labels = [], [], []
+    with torch.no_grad():
+        # range(0, N, BATCH) = 0, 4, 8, ... : prendo le foto a gruppi di 4
+        for start in range(0, len(files), BATCH):
+            chunk = files[start:start + BATCH]            # "slicing": gli elementi da start a start+4
+            # torch.stack mette insieme 4 tensori (3, H, W) in uno solo (4, 3, H, W)
+            x = torch.stack([to_tensor(Image.open(f).convert("RGB")) for f in chunk]).to(DEVICE, DTYPE)
+            all_lat.append(encode(x).to(DTYPE).cpu())                       # .cpu(): torno in RAM
+            all_flip.append(encode(torch.flip(x, dims=[3])).to(DTYPE).cpu())  # dims=[3] = asse larghezza
+            all_labels += [LABEL_IDS[f.name.rsplit("_IMG", 1)[0]] for f in chunk]
+            if start % 100 == 0:
+                print(f"  {out_name}: {start}/{len(files)}", flush=True)   # flush: stampa subito
 
-with torch.no_grad():
-    # range(0, N, BATCH) = 0, 4, 8, ... : prendo le foto a gruppi di 4
-    for start in range(0, len(files), BATCH):
-        chunk = files[start:start + BATCH]            # "slicing": gli elementi da start a start+4
-        # torch.stack mette insieme 4 tensori (3, H, W) in uno solo (4, 3, H, W)
-        x = torch.stack([to_tensor(Image.open(f).convert("RGB")) for f in chunk]).to(DEVICE, DTYPE)
-        all_lat.append(encode(x).to(DTYPE).cpu())                       # .cpu(): torno in RAM
-        all_flip.append(encode(torch.flip(x, dims=[3])).to(DTYPE).cpu())  # dims=[3] = asse larghezza
-        all_labels += [LABEL_IDS[f.name.rsplit("_IMG", 1)[0]] for f in chunk]
-        if start % 100 == 0:
-            print(f"  latenti {start}/{len(files)}", flush=True)   # flush: stampa subito
+    # torch.cat unisce la lista di blocchi (4, ...) in un unico tensore (N, ...)
+    latents = torch.cat(all_lat)
+    labels = torch.tensor(all_labels)
+    save_file({"latents": latents, "latents_flip": torch.cat(all_flip), "labels": labels},
+              PATHS.data_cache / f"{out_name}.safetensors")
+    with open(PATHS.data_cache / f"{out_name}_index.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["row", "file", "label"])
+        for i, (file, lab) in enumerate(zip(files, all_labels)):   # zip: scorre due liste in parallelo
+            w.writerow([i, file.name, lab])
+    print(f"{out_name}: {tuple(latents.shape)} | sane {(labels == 0).sum().item()}, "
+          f"peronospora {(labels == 1).sum().item()}")
 
-# torch.cat unisce la lista di blocchi (4, ...) in un unico tensore (N, ...)
-latents = torch.cat(all_lat)
-latents_flip = torch.cat(all_flip)
-labels = torch.tensor(all_labels)
-save_file({"latents": latents, "latents_flip": latents_flip, "labels": labels},
-          PATHS.data_cache / "latents.safetensors")
 
-with open(PATHS.data_cache / "latents_index.csv", "w", newline="") as f:
-    w = csv.writer(f)
-    w.writerow(["row", "file", "label"])
-    for i, (file, lab) in enumerate(zip(files, all_labels)):   # zip: scorre due liste in parallelo
-        w.writerow([i, file.name, lab])
-
-print(f"Latenti: {tuple(latents.shape)}, {latents.dtype}, "
-      f"{(latents.numel() + latents_flip.numel()) * 2 / 2**20:.0f} MiB in tutto")
-print(f"Sane: {(labels == 0).sum().item()}, peronospora: {(labels == 1).sum().item()}")
+cache_folder(SRC_DIR, "latents")                                   # train
+cache_folder(PATHS.data_processed / "lora_val", "latents_val")      # validazione
 
 del vae
 gc.collect()

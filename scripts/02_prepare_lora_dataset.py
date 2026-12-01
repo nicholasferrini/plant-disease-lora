@@ -1,7 +1,7 @@
 """Modulo 1, passo 2 - Preparare le foto e le didascalie per la LoRA.
 
 IDEA IN PAROLE SEMPLICI
-    Per ogni foto del gruppo "train" (sane E malate) creiamo:
+    Per ogni foto dei gruppi "train" e "val" (sane E malate) creiamo:
       - una copia raddrizzata e ridimensionata a 768x768 pixel  -> .png
       - un file di testo con la sua didascalia (caption)        -> .txt (stesso nome)
 
@@ -23,6 +23,7 @@ Uso:
 """
 
 import csv
+import shutil
 
 import numpy as np
 import torch
@@ -54,24 +55,28 @@ def prepare_image(path, size: int) -> Image.Image:
     return ImageOps.fit(img, (size, size), method=Image.LANCZOS)
 
 
-# 1) Leggo il manifest e tengo solo il gruppo "train".
-#    DictReader trasforma ogni riga del CSV in un dizionario {"file": ..., "label": ..., ...}
+# 1) Leggo il manifest. DictReader trasforma ogni riga del CSV in un dizionario
+#    {"file": ..., "label": ..., ...}
 with open(PATHS.root / "data" / "splits" / "manifest.csv", newline="") as f:
-    rows = [r for r in csv.DictReader(f) if r["split"] == "train"]
+    manifest = list(csv.DictReader(f))
 
-OUT_DIR.mkdir(parents=True, exist_ok=True)
-
-# 2) Per ogni foto: immagine preparata + file .txt con la didascalia.
-#    enumerate(...) dà sia il contatore i sia l'elemento r.
-for i, r in enumerate(rows):
-    src = PATHS.root / r["file"]
-    name = f"{r['label']}_{src.stem}"          # .stem = nome del file senza estensione
-    prepare_image(src, SIZE).save(OUT_DIR / f"{name}.png")   # PNG: nessuna perdita di qualità in più
-    (OUT_DIR / f"{name}.txt").write_text(CAPTIONS[r["label"]])
-    if i % 100 == 0:
-        print(f"  {i}/{len(rows)} ...")
-
-print(f"Preparate {len(rows)} coppie immagine+didascalia in {OUT_DIR.relative_to(PATHS.root)}")
+# 2) Per i gruppi "train" (allenamento) e "val" (controllo overfitting):
+#    immagine preparata + file .txt con la didascalia, ognuno nella sua cartella.
+for split, out_dir in {"train": OUT_DIR, "val": PATHS.data_processed / "lora_val"}.items():
+    rows = [r for r in manifest if r["split"] == split]
+    # Svuoto la cartella: se una foto è passata da train a val non deve restare in entrambe
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+    # enumerate(...) dà sia il contatore i sia l'elemento r.
+    for i, r in enumerate(rows):
+        src = PATHS.root / r["file"]
+        name = f"{r['label']}_{src.stem}"          # .stem = nome del file senza estensione
+        prepare_image(src, SIZE).save(out_dir / f"{name}.png")   # PNG: nessuna perdita di qualità in più
+        (out_dir / f"{name}.txt").write_text(CAPTIONS[r["label"]])
+        if i % 100 == 0:
+            print(f"  {split}: {i}/{len(rows)} ...")
+    print(f"Preparate {len(rows)} coppie immagine+didascalia in {out_dir.relative_to(PATHS.root)}")
 
 # 3) ISPEZIONE: come "vede" il modello una di queste immagini?
 #    Per una rete neurale un'immagine è solo un TENSORE: una griglia di numeri.

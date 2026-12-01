@@ -47,7 +47,7 @@ Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*)
 - [x] Modulo 1 — Dataset di peronospora: raccolta, selezione, didascalie, preprocessing
 - [x] Modulo 2 — Anatomia del modello e spazio latente (precalcolo di latenti ed embedding)
 - [x] Modulo 3 — Configurazione LoRA
-- [ ] Modulo 4 — Training loop
+- [x] Modulo 4 — Training loop (3000 passi, ~77 min sulla RX 9070 XT, nessun overfitting)
 - [ ] Modulo 5 — Generazione e confronto prima/dopo a parità di seed
 - [ ] Modulo 6 — **Test pilota**: classificatore sano/malato addestrato con solo foto reali
       vs reali + sintetiche, valutato su foto reali mai viste
@@ -58,6 +58,18 @@ Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*)
 - [ ] Modulo 8 — Condizioni ambientali plausibili (pioggia, controluce, bagnato), concordate con agronomi
 - [ ] Modulo 9 — Punto di vista di droni e rover, test di rilevamento con YOLO
 - [ ] Modulo 10 — Packaging, documentazione e risultati
+
+## Risultati del pilota
+
+**Modulo 4: allenamento LoRA** (rank 16, 3000 passi, batch 1, lr 1e-4, 768 px). Stesse frasi e
+stesso rumore di partenza; da sinistra: 2 foglie con peronospora, 2 sane.
+
+| Modello originale (passo 0) | Con LoRA (passo 3000) |
+|---|---|
+| ![passo 0](docs/module4/campioni_passo_00000.jpg) | ![passo 3000](docs/module4/campioni_passo_03000.jpg) |
+
+Errore di denoising su un insieme fisso di foto: train 0.776 → 0.759, validazione 0.788 → 0.772.
+Le due curve scendono insieme con distanza costante: nessun segno di overfitting.
 
 ## Dataset
 

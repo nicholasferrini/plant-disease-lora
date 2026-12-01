@@ -1,4 +1,4 @@
-"""Modulo 1, passo 1 - Dividere le foto in gruppi (train / test / extra).
+"""Modulo 1, passo 1 - Dividere le foto in gruppi (train / val / test / extra).
 
 IDEA IN PAROLE SEMPLICI
     Le foto di TEST sono l'"esame finale" del Modulo 6: il riconoscitore non
@@ -88,6 +88,24 @@ for r in rows:
     else:
         # Date con una sola classe: malate -> "extra" (per esperimenti futuri); sane -> scartate.
         r["split"] = "extra" if r["label"] == "downy_mildew" else "unused"
+
+# 3b) VALIDAZIONE: per ogni (data, classe) del train, le ULTIME foto in ordine di orario
+#     diventano "val". Servono a controllare l'overfitting durante l'allenamento LoRA:
+#     il modello non le vede mai, quindi se l'errore su di loro sale mentre quello sul
+#     train scende, sta imparando a memoria. Prendo un blocco finale (non foto a caso)
+#     perché foto consecutive ritraggono spesso la stessa pianta: così val e train
+#     contengono piante diverse.
+VAL_FRACTION = 0.10
+groups = {}
+for r in rows:
+    if r["split"] == "train":
+        # setdefault: se la chiave non c'è crea una lista vuota, poi ci aggiunge la riga
+        groups.setdefault((r["date"], r["label"]), []).append(r)
+for group in groups.values():
+    group.sort(key=lambda r: r["file"])            # il nome contiene l'orario: ordine cronologico
+    n_val = round(len(group) * VAL_FRACTION)
+    for r in group[len(group) - n_val:]:           # le ultime n_val foto del gruppo
+        r["split"] = "val"
 
 # 4) Salvo il CSV. `with` apre il file e lo CHIUDE da solo alla fine del blocco,
 #    anche se nel mezzo succede un errore (è un context manager, come torch.no_grad()).

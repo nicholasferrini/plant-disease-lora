@@ -14,6 +14,7 @@ dependencies = [
     "pillow",
     "safetensors",
     "pyyaml",
+    "tensorboard",
 ]
 
 [build-system]

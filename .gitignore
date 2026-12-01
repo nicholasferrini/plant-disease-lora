@@ -9,6 +9,7 @@ data/raw/*
 data/processed/*
 data/cache/*
 outputs/checkpoints/*
+outputs/runs/
 !**/.gitkeep
 
 # I sample generati li selezioneremo a mano per il README (Modulo 5)
