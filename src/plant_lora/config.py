@@ -50,6 +50,25 @@ class ModelConfig:
     resolution: int = 768     # partiamo da 768 px: 1024 sui 16 GB è al limite
 
 
-# Istanze "globali" pronte all'uso: from plant_lora.config import PATHS, MODEL
+@dataclass(frozen=True)
+class LoraSettings:
+    # Rango r: quanto è "spesso" il post-it. Più alto = impara più dettagli,
+    # ma più parametri, più memoria e più rischio di imparare a memoria le foto.
+    rank: int = 16
+    # Alpha: il "volume" del post-it. L'effetto viene moltiplicato per alpha / rank:
+    # con alpha = rank il fattore è 1 (punto di partenza standard).
+    alpha: int = 16
+    # Dove attaccare i post-it: espressione regolare sui NOMI dei layer del pittore.
+    # - blocchi "doppi" (5): le proiezioni dell'attenzione per immagine (to_q/k/v/out)
+    #   e per testo (add_q/k/v_proj, to_add_out)
+    # - blocchi "singoli" (20): la proiezione unica to_qkv_mlp_proj e l'uscita attn.to_out
+    target_modules: str = (
+        r".*transformer_blocks\.\d+\.attn\.(to_q|to_k|to_v|to_out\.0|add_q_proj|add_k_proj|add_v_proj|to_add_out)"
+        r"|.*single_transformer_blocks\.\d+\.attn\.(to_qkv_mlp_proj|to_out)"
+    )
+
+
+# Istanze "globali" pronte all'uso: from plant_lora.config import PATHS, MODEL, LORA
 PATHS = Paths()
 MODEL = ModelConfig()
+LORA = LoraSettings()
