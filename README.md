@@ -39,9 +39,32 @@ python scripts/00_check_env.py
 
 ## Roadmap
 
+Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*).
+
+### Fase A — Pilota: un giro completo veloce, per verificare che il sintetico serva davvero
+
 - [x] Modulo 0 — Scelta del modello base e struttura del repository
-- [ ] Modulo 1 — Dataset, captioning, preprocessing
-- [ ] Modulo 2 — Anatomia del modello e spazio latente
+- [x] Modulo 1 — Dataset di peronospora: raccolta, selezione, didascalie, preprocessing
+- [ ] Modulo 2 — Anatomia del modello e spazio latente (precalcolo di latenti ed embedding)
 - [ ] Modulo 3 — Configurazione LoRA
 - [ ] Modulo 4 — Training loop
-- [ ] Modulo 5 — Inferenza, confronto before/after, packaging
+- [ ] Modulo 5 — Generazione e confronto prima/dopo a parità di seed
+- [ ] Modulo 6 — **Test pilota**: classificatore sano/malato addestrato con solo foto reali
+      vs reali + sintetiche, valutato su foto reali mai viste
+
+### Fase B — Miglioramenti (solo se il pilota è promettente)
+
+- [ ] Modulo 7 — Inpainting su foto reali + etichette automatiche (COCO/YOLO) e metadati
+- [ ] Modulo 8 — Condizioni ambientali plausibili (pioggia, controluce, bagnato), concordate con agronomi
+- [ ] Modulo 9 — Punto di vista di droni e rover, test di rilevamento con YOLO
+- [ ] Modulo 10 — Packaging, documentazione e risultati
+
+## Dataset
+
+| Dataset | Uso | Licenza |
+|---|---|---|
+| Grapevine Leaves RGB Images of Disease Symptoms — Portogallo, 2024–2025 ([Zenodo 17343474](https://zenodo.org/records/17343474), [articolo](https://doi.org/10.1016/j.dib.2026.112743)) | Train/test del pilota, training LoRA | CC-BY 4.0 |
+| A dataset for early detection and classification of Plasmopara disease — Spagna/Norvegia ([Zenodo 17368692](https://zenodo.org/records/17368692)) | Solo esplorativo: sane e malate provengono da paesi diversi | CC-BY 4.0 |
+
+La divisione train/test è fatta **per data di scatto** (vedi `data/splits/manifest.csv` e
+`scripts/01_split_dataset.py`) per evitare foto quasi identiche tra addestramento e test.
