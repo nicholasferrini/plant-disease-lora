@@ -48,7 +48,7 @@ Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*)
 - [x] Modulo 2 — Anatomia del modello e spazio latente (precalcolo di latenti ed embedding)
 - [x] Modulo 3 — Configurazione LoRA
 - [x] Modulo 4 — Training loop (3000 passi, ~77 min sulla RX 9070 XT, nessun overfitting)
-- [ ] Modulo 5 — Generazione e confronto prima/dopo a parità di seed
+- [x] Modulo 5 — Generazione e confronto prima/dopo a parità di seed, controllo anti-copia
 - [ ] Modulo 6 — **Test pilota**: classificatore sano/malato addestrato con solo foto reali
       vs reali + sintetiche, valutato su foto reali mai viste
 
@@ -70,6 +70,21 @@ stesso rumore di partenza; da sinistra: 2 foglie con peronospora, 2 sane.
 
 Errore di denoising su un insieme fisso di foto: train 0.776 → 0.759, validazione 0.788 → 0.772.
 Le due curve scendono insieme con distanza costante: nessun segno di overfitting.
+
+**Modulo 5: prima/dopo e controllo anti-copia** (`scripts/07_compare_lora.py`, checkpoint `step_03000`).
+Riga sopra: modello originale; riga sotto: con LoRA. Stessa frase e stesso seed per colonna.
+
+![prima/dopo peronospora](docs/module5/prima_dopo_peronospora.jpg)
+![prima/dopo sane](docs/module5/prima_dopo_sane.jpg)
+
+Controllo anti-copia: per ogni immagine generata cerco la foto di train più simile (similarità coseno
+nello spazio latente del VAE). Le immagini generate (0.17–0.28) sono vicine al train quanto foto vere
+mai viste (validazione: 0.14–0.27): nessuna copia. Le due appena sopra la soglia sono state controllate
+a occhio ([figura](docs/module5/controllo_copie.jpg)). Questo controllo ha anche scoperto **9 foto
+duplicate** nel dataset originale (stessi byte, nomi diversi), una delle quali divisa fra validazione
+e test: ora `scripts/01_split_dataset.py` le scarta (gruppo `duplicate`).
+
+Limite osservato: le foglie sane generate sono più tondeggianti e meno lobate di quelle vere.
 
 ## Dataset
 

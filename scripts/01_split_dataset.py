@@ -21,6 +21,7 @@ IDEA IN PAROLE SEMPLICI
 
 RISULTATO
     data/splits/manifest.csv : una riga per foto -> file, sorgente, classe, data, gruppo
+    (gruppi: train, val, test, extra, unused, duplicate = copia identica di un'altra foto)
     È un file piccolo e va su GitHub: documenta esattamente l'esperimento.
 
 Uso:
@@ -28,6 +29,7 @@ Uso:
 """
 
 import csv
+import hashlib
 import re
 from collections import Counter
 
@@ -89,6 +91,24 @@ for r in rows:
         # Date con una sola classe: malate -> "extra" (per esperimenti futuri); sane -> scartate.
         r["split"] = "extra" if r["label"] == "downy_mildew" else "unused"
 
+# 3a) DOPPIONI: nel dataset originale alcune foto sono copie IDENTICHE salvate con un altro
+#     nome (a volte anche con un'altra data nel nome!). Il controllo anti-copia del Modulo 5
+#     ne ha trovata una divisa fra val e test: l'esame sarebbe stato truccato.
+#     Riconosco i doppioni dall'"impronta digitale" del file (hash MD5: stessi byte = stessa
+#     impronta) e ne tengo UNA sola copia. Priorità: test > train > il resto, così l'esame
+#     resta intatto e le copie spariscono dagli altri gruppi.
+PRIORITY = {"test": 0, "train": 1, "extra": 2, "unused": 3}
+copies = {}
+for r in rows:
+    digest = hashlib.md5((PATHS.root / r["file"]).read_bytes()).hexdigest()
+    copies.setdefault(digest, []).append(r)
+n_dup = 0
+for group in copies.values():
+    group.sort(key=lambda r: (PRIORITY[r["split"]], r["file"]))   # la copia da tenere va per prima
+    for r in group[1:]:
+        r["split"] = "duplicate"
+        n_dup += 1
+
 # 3b) VALIDAZIONE: per ogni (data, classe) del train, le ULTIME foto in ordine di orario
 #     diventano "val". Servono a controllare l'overfitting durante l'allenamento LoRA:
 #     il modello non le vede mai, quindi se l'errore su di loro sale mentre quello sul
@@ -119,7 +139,8 @@ with open(out_file, "w", newline="") as f:
 
 # 5) Riepilogo: Counter conta quante volte compare ogni coppia (gruppo, classe).
 print(f"Date condivise: {sorted(shared_dates)}")
-print(f"Date di test:   {sorted(TEST_DATES)}\n")
+print(f"Date di test:   {sorted(TEST_DATES)}")
+print(f"Doppioni scartati: {n_dup}\n")
 counts = Counter((r["split"], r["label"]) for r in rows)
 for (split, label), n in sorted(counts.items()):
     print(f"{split:10s} {label:13s} {n:5d}")
