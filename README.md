@@ -45,7 +45,7 @@ Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*)
 
 - [x] Modulo 0 — Scelta del modello base e struttura del repository
 - [x] Modulo 1 — Dataset di peronospora: raccolta, selezione, didascalie, preprocessing
-- [ ] Modulo 2 — Anatomia del modello e spazio latente (precalcolo di latenti ed embedding)
+- [x] Modulo 2 — Anatomia del modello e spazio latente (precalcolo di latenti ed embedding)
 - [ ] Modulo 3 — Configurazione LoRA
 - [ ] Modulo 4 — Training loop
 - [ ] Modulo 5 — Generazione e confronto prima/dopo a parità di seed
