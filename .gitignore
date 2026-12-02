@@ -21,3 +21,5 @@ outputs/samples/*
 .DS_Store
 .env
 outputs/module5/
+data/synthetic/
+outputs/logs/

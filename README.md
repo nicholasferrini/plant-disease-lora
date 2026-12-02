@@ -49,7 +49,7 @@ Prima coltura: **vite**. Prima malattia: **peronospora** (*Plasmopara viticola*)
 - [x] Modulo 3 — Configurazione LoRA
 - [x] Modulo 4 — Training loop (3000 passi, ~77 min sulla RX 9070 XT, nessun overfitting)
 - [x] Modulo 5 — Generazione e confronto prima/dopo a parità di seed, controllo anti-copia
-- [ ] Modulo 6 — **Test pilota**: classificatore sano/malato addestrato con solo foto reali
+- [x] Modulo 6 — **Test pilota**: classificatore sano/malato addestrato con solo foto reali
       vs reali + sintetiche, valutato su foto reali mai viste
 
 ### Fase B — Miglioramenti (solo se il pilota è promettente)
@@ -85,6 +85,25 @@ duplicate** nel dataset originale (stessi byte, nomi diversi), una delle quali d
 e test: ora `scripts/01_split_dataset.py` le scarta (gruppo `duplicate`).
 
 Limite osservato: le foglie sane generate sono più tondeggianti e meno lobate di quelle vere.
+
+**Modulo 6: test pilota.** 700 immagini sintetiche (350 peronospora, 350 sane; `scripts/08_generate_synthetic.py`,
+checkpoint `step_03000`), riconoscitore ResNet-18 pre-allenato su ImageNet (`scripts/09_train_classifier.py`),
+20 ripetizioni per condizione. Valutazione sulle 545 foto vere di test, separate per varietà delle foglie sane.
+Accuratezza bilanciata (%), media ± dev. std:
+
+| Esame | A: solo vere | B: vere + sintetiche | C: solo sintetiche |
+|---|---|---|---|
+| Loureiro 2024 (varietà vista in train) | 91.0 ± 4.0 | **95.0 ± 2.4** | 74.8 ± 6.2 |
+| Viosinho 2025 (varietà mai vista) | 68.8 ± 6.8 | **78.1 ± 6.7** | 68.5 ± 5.6 |
+| Totale | 76.5 ± 5.1 | **84.3 ± 5.4** | 72.5 ± 3.9 |
+
+B batte A in 19 ripetizioni su 20 (+7.8 punti sul totale, test di permutazione a coppie p < 0.001).
+Il guadagno viene soprattutto dalla specificità (meno foglie sane scambiate per malate: 61.6% → 78.0%),
+in particolare sulla varietà mai vista. Tabelle complete in [docs/module6](docs/module6/).
+
+Limiti: una sola LoRA e un solo set sintetico (la variabilità misurata è quella dell'allenamento del
+riconoscitore); nel train le foglie sane sono tutte Loureiro e la varietà delle malate non è nota;
+etichette del dataset non verificate da agronomi.
 
 ## Dataset
 
