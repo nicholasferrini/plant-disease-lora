@@ -34,6 +34,8 @@ Uso:
     python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20
     python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20 \
         --n_real 50 --conditions A,B,D        (POCHE foto vere: la LoRA vale di più quando i dati mancano?)
+    python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20 \
+        --n_sick 25 --conditions A,B,D        (scenario consorzio: sane tutte, malate poche + sintetiche malate)
 
 POCHE FOTO VERE (--n_real)
     Per ogni seed peschiamo a caso N foto vere di train (metà sane, metà malate); A, B e D
@@ -68,7 +70,12 @@ parser.add_argument("--control", default="",
 parser.add_argument("--conditions", default="A,B,C,D,E")
 parser.add_argument("--n_real", type=int, default=0,
                     help="usa solo N foto vere di train (metà sane, metà malate; 0 = tutte)")
+parser.add_argument("--n_sick", type=int, default=0,
+                    help="scenario consorzio: TUTTE le sane vere, solo N malate vere, sintetiche solo malate")
+parser.add_argument("--syn_both", action="store_true",
+                    help="con --n_sick: tieni ANCHE le sane sintetiche (verifica la scorciatoia di stile)")
 args = parser.parse_args()
+assert not (args.n_real and args.n_sick), "usa --n_real oppure --n_sick, non entrambi"
 
 DEVICE = "cuda"
 LOAD = 256          # le foto vengono caricate a 256x256...
@@ -124,6 +131,16 @@ if args.control:
     with open(ctl_dir / "metadata.csv") as f:
         control = load_set([(ctl_dir / r["file"], r["label"]) for r in csv.DictReader(f)])
 
+# Scenario consorzio: le foto di piante SANE le hanno già, a noi servono le MALATE.
+# Quindi dalle sintetiche teniamo solo le malate.
+# Con --syn_both le teniamo tutte: se lo stile "da AI" compare in entrambe le classi,
+# il riconoscitore non può più usarlo come scorciatoia per dire "malata".
+if args.n_sick and not args.syn_both:
+    def only_sick(d):
+        return d[0][d[1] == 1], d[1][d[1] == 1]
+    synthetic = only_sick(synthetic)
+    control = only_sick(control) if control is not None else None
+
 for name, (x, y) in [("vere train", real["train"]), ("vere val", real["val"]),
                      ("vere test", real["test"]), ("sintetiche", synthetic)]:
     print(f"  {name:11s} {len(y):4d}  (sane {(y == 0).sum().item()}, malate {(y == 1).sum().item()})")
@@ -148,19 +165,23 @@ CONDITIONS = {k: v for k, v in CONDITIONS.items() if k[0] in args.conditions.spl
 def real_subset(seed: int):
     """Le foto vere di train per questo seed: tutte, o N bilanciate pescate a caso."""
     x, y = real["train"]
-    if not args.n_real:
+    if not (args.n_real or args.n_sick):
         return x, y
     g = torch.Generator().manual_seed(1000 + seed)          # stesso seed -> stesse foto per A, B, D
-    half = args.n_real // 2
-    idx = torch.cat([c[torch.randperm(len(c), generator=g)[:half]]
-                     for c in [(y == 0).nonzero().flatten(), (y == 1).nonzero().flatten()]])
+    healthy, sick = (y == 0).nonzero().flatten(), (y == 1).nonzero().flatten()
+    if args.n_sick:                                          # tutte le sane, N malate a caso
+        idx = torch.cat([healthy, sick[torch.randperm(len(sick), generator=g)[:args.n_sick]]])
+    else:                                                    # N/2 sane + N/2 malate a caso
+        half = args.n_real // 2
+        idx = torch.cat([c[torch.randperm(len(c), generator=g)[:half]] for c in [healthy, sick]])
     return x[idx], y[idx]
 
 
-# Passi per epoca uguali per tutti (con --n_real): quelli della condizione più grande
+# Passi per epoca uguali per tutti (con poche foto): quelli della condizione più grande
 STEPS_PER_EPOCH = 0
-if args.n_real:
-    biggest = max(sum(args.n_real if d is REAL else len(d[1]) for d in ds) for ds in CONDITIONS.values())
+if args.n_real or args.n_sick:
+    n_real_used = args.n_real or ((real["train"][1] == 0).sum().item() + args.n_sick)
+    biggest = max(sum(n_real_used if d is REAL else len(d[1]) for d in ds) for ds in CONDITIONS.values())
     STEPS_PER_EPOCH = (biggest + args.batch - 1) // args.batch
 
 # Normalizzazione di ImageNet: la rete è stata allenata con colori "centrati" così
@@ -261,7 +282,9 @@ for cond, datasets in CONDITIONS.items():
 # 4) RIEPILOGO: media ± deviazione standard sui seed
 # =============================================================================
 METRICS = ["sensibilità", "specificità", "acc. bilanciata"]
-STEM = f"risultati_{args.synthetic}" + (f"_n{args.n_real}" if args.n_real else "")
+STEM = (f"risultati_{args.synthetic}" + (f"_n{args.n_real}" if args.n_real else "")
+        + (f"_malate{args.n_sick}" if args.n_sick else "")
+        + ("_sintsane" if args.syn_both else ""))
 with open(OUT / f"{STEM}.csv", "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=["condizione", "seed", "esame", *METRICS])
     w.writeheader()

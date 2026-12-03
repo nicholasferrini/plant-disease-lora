@@ -43,6 +43,7 @@ parser.add_argument("--batch", type=int, default=1, help="immagini generate insi
 parser.add_argument("--steps", type=int, default=28)
 parser.add_argument("--guidance", type=float, default=4.0)
 parser.add_argument("--first_seed", type=int, default=10_000, help="lontano dai seed usati nei moduli 4-5")
+parser.add_argument("--labels", default="downy_mildew,healthy", help="quali classi generare")
 args = parser.parse_args()
 
 DEVICE = "cuda"
@@ -51,7 +52,7 @@ OUT = PATHS.root / "data" / "synthetic" / args.name
 OUT.mkdir(parents=True, exist_ok=True)
 
 # --- La "lista della spesa": tutte le immagini da fare, (classe, seed, file) ----------
-LABELS = ["downy_mildew", "healthy"]
+LABELS = args.labels.split(",")
 SEEDS = range(args.first_seed, args.first_seed + args.per_class)
 plan = [(label, s, OUT / f"{label}_s{s}.png") for label in LABELS for s in SEEDS]
 todo = [p for p in plan if not p[2].exists()]       # salto quelle già generate (ripresa)
