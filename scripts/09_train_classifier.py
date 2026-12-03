@@ -32,6 +32,16 @@ IDEA IN PAROLE SEMPLICI
 Uso:
     python scripts/09_train_classifier.py --synthetic pilot_r16 --seeds 20
     python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20
+    python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20 \
+        --n_real 50 --conditions A,B,D        (POCHE foto vere: la LoRA vale di più quando i dati mancano?)
+
+POCHE FOTO VERE (--n_real)
+    Per ogni seed peschiamo a caso N foto vere di train (metà sane, metà malate); A, B e D
+    di quel seed usano le STESSE N foto, così il confronto resta "a coppie".
+    Tutte le condizioni fanno lo STESSO numero di passi di allenamento: altrimenti A, con
+    solo 50 foto, si allenerebbe 15 volte meno di B e partirebbe svantaggiata.
+    ATTENZIONE: la LoRA è stata allenata su TUTTE le foto vere, quindi B qui è un "limite
+    massimo". Il test onesto richiede una LoRA allenata solo sulle stesse N foto.
 """
 
 import argparse
@@ -56,6 +66,8 @@ parser.add_argument("--lr", type=float, default=3e-4)
 parser.add_argument("--control", default="",
                     help="cartella di immagini fatte SENZA LoRA (es. pilot_base): aggiunge le condizioni D ed E")
 parser.add_argument("--conditions", default="A,B,C,D,E")
+parser.add_argument("--n_real", type=int, default=0,
+                    help="usa solo N foto vere di train (metà sane, metà malate; 0 = tutte)")
 args = parser.parse_args()
 
 DEVICE = "cuda"
@@ -116,15 +128,40 @@ for name, (x, y) in [("vere train", real["train"]), ("vere val", real["val"]),
                      ("vere test", real["test"]), ("sintetiche", synthetic)]:
     print(f"  {name:11s} {len(y):4d}  (sane {(y == 0).sum().item()}, malate {(y == 1).sum().item()})")
 
+# "REAL" è un segnaposto: al momento dell'allenamento diventa le foto vere di QUEL seed
+# (tutte, oppure le N pescate con --n_real).
+REAL = "REAL"
 CONDITIONS = {
-    "A: solo vere": [real["train"]],
-    "B: vere + sintetiche": [real["train"], synthetic],
+    "A: solo vere": [REAL],
+    "B: vere + sintetiche": [REAL, synthetic],
     "C: solo sintetiche": [synthetic],
 }
 if control is not None:
-    CONDITIONS["D: vere + sint. senza LoRA"] = [real["train"], control]
+    CONDITIONS["D: vere + sint. senza LoRA"] = [REAL, control]
     CONDITIONS["E: solo sint. senza LoRA"] = [control]
+    # F: il meglio dei due? La LoRA disegna bene la MALATTIA, il pittore originale
+    # disegna foglie SANE più varie (non solo "alla Loureiro").
+    CONDITIONS["F: vere + sint. LoRA + senza LoRA"] = [REAL, synthetic, control]
 CONDITIONS = {k: v for k, v in CONDITIONS.items() if k[0] in args.conditions.split(",")}
+
+
+def real_subset(seed: int):
+    """Le foto vere di train per questo seed: tutte, o N bilanciate pescate a caso."""
+    x, y = real["train"]
+    if not args.n_real:
+        return x, y
+    g = torch.Generator().manual_seed(1000 + seed)          # stesso seed -> stesse foto per A, B, D
+    half = args.n_real // 2
+    idx = torch.cat([c[torch.randperm(len(c), generator=g)[:half]]
+                     for c in [(y == 0).nonzero().flatten(), (y == 1).nonzero().flatten()]])
+    return x[idx], y[idx]
+
+
+# Passi per epoca uguali per tutti (con --n_real): quelli della condizione più grande
+STEPS_PER_EPOCH = 0
+if args.n_real:
+    biggest = max(sum(args.n_real if d is REAL else len(d[1]) for d in ds) for ds in CONDITIONS.values())
+    STEPS_PER_EPOCH = (biggest + args.batch - 1) // args.batch
 
 # Normalizzazione di ImageNet: la rete è stata allenata con colori "centrati" così
 MEAN = torch.tensor([0.485, 0.456, 0.406], device=DEVICE).view(1, 3, 1, 1)
@@ -163,23 +200,26 @@ def scores(pred: torch.Tensor, y: torch.Tensor) -> dict:
 # 2) UN ALLENAMENTO: dati -> rete allenata (scelgo l'epoca migliore sulla validazione VERA)
 # =============================================================================
 def train_one(datasets: list, seed: int):
+    datasets = [real_subset(seed) if d is REAL else d for d in datasets]
     torch.manual_seed(seed)
     random.seed(seed)
     x = torch.cat([d[0] for d in datasets])
     y = torch.cat([d[1] for d in datasets])
+    n_steps = STEPS_PER_EPOCH or (len(y) + args.batch - 1) // args.batch
 
     model = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)      # la rete pre-allenata
     model.fc = torch.nn.Linear(model.fc.in_features, 2)            # nuova "ultima risposta": 2 classi
     model.to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    steps = args.epochs * ((len(y) + args.batch - 1) // args.batch)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)   # il lr scende piano fino a 0
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs * n_steps)   # il lr scende piano fino a 0
 
     best, best_state = -1.0, None
     for epoch in range(args.epochs):
         model.train()
-        order = torch.randperm(len(y))                 # ogni epoca un ordine diverso
-        for k in range(0, len(y), args.batch):
+        # ogni epoca un ordine diverso; se servono più passi delle foto, si ricomincia il giro
+        reps = (n_steps * args.batch + len(y) - 1) // len(y)
+        order = torch.cat([torch.randperm(len(y)) for _ in range(reps)])
+        for k in range(0, n_steps * args.batch, args.batch):
             idx = order[k:k + args.batch]
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 loss = F.cross_entropy(model(prepare(x[idx], train=True)), y[idx].to(DEVICE))
@@ -213,7 +253,7 @@ for cond, datasets in CONDITIONS.items():
             results.append({"condizione": cond, "seed": seed, "esame": group,
                             **scores(pred[mask], test_y[mask])})
         tot = results[-1]
-        print(f"{cond:22s} seed {seed} | val {val:.3f} | test: sens {tot['sensibilità']:.3f} "
+        print(f"{cond:26s} seed {seed} | val {val:.3f} | test: sens {tot['sensibilità']:.3f} "
               f"spec {tot['specificità']:.3f} bil {tot['acc. bilanciata']:.3f} ({time.time() - t0:.0f} s)",
               flush=True)
 
@@ -221,7 +261,8 @@ for cond, datasets in CONDITIONS.items():
 # 4) RIEPILOGO: media ± deviazione standard sui seed
 # =============================================================================
 METRICS = ["sensibilità", "specificità", "acc. bilanciata"]
-with open(OUT / f"risultati_{args.synthetic}.csv", "w", newline="") as f:
+STEM = f"risultati_{args.synthetic}" + (f"_n{args.n_real}" if args.n_real else "")
+with open(OUT / f"{STEM}.csv", "w", newline="") as f:
     w = csv.DictWriter(f, fieldnames=["condizione", "seed", "esame", *METRICS])
     w.writeheader()
     w.writerows(results)
@@ -237,7 +278,7 @@ for group in [*TEST_GROUPS.values(), "Totale"]:
             cells.append(f"{statistics.mean(vals):.1f} ± {sd:.1f}")
         lines.append(f"| {group} | {cond} | {' | '.join(cells)} |")
 table = "\n".join(lines)
-(OUT / f"risultati_{args.synthetic}.md").write_text(table + "\n")
+(OUT / f"{STEM}.md").write_text(table + "\n")
 print("\nRisultati sul TEST (percentuali, media ± dev. std su", args.seeds, "seed):\n")
 print(table)
 
@@ -252,7 +293,11 @@ print(table)
 # =============================================================================
 PAIRS = [("B: vere + sintetiche", "A: solo vere"),                  # le sintetiche aiutano?
          ("B: vere + sintetiche", "D: vere + sint. senza LoRA"),    # il merito è della LoRA?
-         ("D: vere + sint. senza LoRA", "A: solo vere")]            # senza LoRA aiutano lo stesso?
+         ("D: vere + sint. senza LoRA", "A: solo vere"),            # senza LoRA aiutano lo stesso?
+         ("C: solo sintetiche", "E: solo sint. senza LoRA"),        # da sole: la LoRA le rende più fedeli?
+         ("F: vere + sint. LoRA + senza LoRA", "D: vere + sint. senza LoRA"),   # aggiungere la LoRA a D serve?
+         ("F: vere + sint. LoRA + senza LoRA", "B: vere + sintetiche"),         # aggiungere il base a B serve?
+         ("F: vere + sint. LoRA + senza LoRA", "A: solo vere")]
 PAIRS = [(x, y) for x, y in PAIRS if x in CONDITIONS and y in CONDITIONS]
 if PAIRS and args.seeds > 1:
     g = torch.Generator().manual_seed(0)
@@ -274,7 +319,7 @@ if PAIRS and args.seeds > 1:
             stat_lines.append(f"| {first[0]} vs {second[0]} | {group} | {diff.mean():+.1f} | "
                               f"{(diff > 0).sum().item()} su {len(diff)} | {p_txt} |")
     stats = "\n".join(stat_lines)
-    with open(OUT / f"risultati_{args.synthetic}.md", "a") as f:
+    with open(OUT / f"{STEM}.md", "a") as f:
         f.write(stats + "\n")
     print("\nConfronti seed per seed (accuratezza bilanciata):")
     print(stats)
