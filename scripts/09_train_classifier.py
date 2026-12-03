@@ -5,6 +5,9 @@ IDEA IN PAROLE SEMPLICI
         A) solo foto VERE                          (il punto di partenza)
         B) foto vere + foto SINTETICHE             (la nostra proposta)
         C) solo foto sintetiche                    (quanto "valgono" da sole?)
+    e, con --control, il GRUPPO DI CONTROLLO fatto dal pittore SENZA LoRA:
+        D) foto vere + sintetiche senza LoRA       (il merito è della LoRA?)
+        E) solo sintetiche senza LoRA
     e li mettiamo tutti davanti allo STESSO esame: le foto di test, vere e mai viste.
     Se B batte A, le immagini sintetiche aiutano. Se C va bene, sono molto realistiche.
 
@@ -27,7 +30,8 @@ IDEA IN PAROLE SEMPLICI
         accuratezza bilanciata = media delle due (non premia chi dice sempre "malata")
 
 Uso:
-    python scripts/09_train_classifier.py --synthetic pilot_r16
+    python scripts/09_train_classifier.py --synthetic pilot_r16 --seeds 20
+    python scripts/09_train_classifier.py --synthetic pilot_r16 --control pilot_base --seeds 20
 """
 
 import argparse
@@ -49,7 +53,9 @@ parser.add_argument("--seeds", type=int, default=5)
 parser.add_argument("--epochs", type=int, default=10)
 parser.add_argument("--batch", type=int, default=32)
 parser.add_argument("--lr", type=float, default=3e-4)
-parser.add_argument("--conditions", default="A,B,C")
+parser.add_argument("--control", default="",
+                    help="cartella di immagini fatte SENZA LoRA (es. pilot_base): aggiunge le condizioni D ed E")
+parser.add_argument("--conditions", default="A,B,C,D,E")
 args = parser.parse_args()
 
 DEVICE = "cuda"
@@ -98,6 +104,14 @@ with open(syn_dir / "metadata.csv") as f:
 print(f"Carico {len(syn_items)} immagini sintetiche...", flush=True)
 synthetic = load_set(syn_items)
 
+# Gruppo di controllo: STESSE frasi e STESSI seed, ma pittore originale senza LoRA.
+# Se B (con LoRA) batte D (senza LoRA), il merito è della LoRA e non di "più immagini qualsiasi".
+control = None
+if args.control:
+    ctl_dir = PATHS.root / "data" / "synthetic" / args.control
+    with open(ctl_dir / "metadata.csv") as f:
+        control = load_set([(ctl_dir / r["file"], r["label"]) for r in csv.DictReader(f)])
+
 for name, (x, y) in [("vere train", real["train"]), ("vere val", real["val"]),
                      ("vere test", real["test"]), ("sintetiche", synthetic)]:
     print(f"  {name:11s} {len(y):4d}  (sane {(y == 0).sum().item()}, malate {(y == 1).sum().item()})")
@@ -107,6 +121,9 @@ CONDITIONS = {
     "B: vere + sintetiche": [real["train"], synthetic],
     "C: solo sintetiche": [synthetic],
 }
+if control is not None:
+    CONDITIONS["D: vere + sint. senza LoRA"] = [real["train"], control]
+    CONDITIONS["E: solo sint. senza LoRA"] = [control]
 CONDITIONS = {k: v for k, v in CONDITIONS.items() if k[0] in args.conditions.split(",")}
 
 # Normalizzazione di ImageNet: la rete è stata allenata con colori "centrati" così
@@ -233,23 +250,31 @@ print(table)
 #    Quella frazione è il "p-value": la probabilità di vedere questo vantaggio per pura
 #    fortuna. Sotto 0,05 (5%) si considera di solito un risultato solido.
 # =============================================================================
-A_KEY, B_KEY = "A: solo vere", "B: vere + sintetiche"
-if A_KEY in CONDITIONS and B_KEY in CONDITIONS and args.seeds > 1:
+PAIRS = [("B: vere + sintetiche", "A: solo vere"),                  # le sintetiche aiutano?
+         ("B: vere + sintetiche", "D: vere + sint. senza LoRA"),    # il merito è della LoRA?
+         ("D: vere + sint. senza LoRA", "A: solo vere")]            # senza LoRA aiutano lo stesso?
+PAIRS = [(x, y) for x, y in PAIRS if x in CONDITIONS and y in CONDITIONS]
+if PAIRS and args.seeds > 1:
     g = torch.Generator().manual_seed(0)
-    stat_lines = ["", "| Esame | B − A (punti) | B vince | p-value |", "|---|---|---|---|"]
-    for group in [*TEST_GROUPS.values(), "Totale"]:
-        def by_seed(cond):
-            rs = sorted((r for r in results if r["condizione"] == cond and r["esame"] == group),
-                        key=lambda r: r["seed"])
-            return torch.tensor([100 * r["acc. bilanciata"] for r in rs])
-        diff = by_seed(B_KEY) - by_seed(A_KEY)
-        # segni a caso: matrice (100000, n_seed) di +1 e -1
-        signs = torch.randint(0, 2, (100_000, len(diff)), generator=g) * 2 - 1
-        fake = (signs * diff).mean(1)
-        p = ((fake.abs() >= diff.mean().abs()).float().mean()).item()   # "a due code": vale anche se B fosse peggio
-        stat_lines.append(f"| {group} | {diff.mean():+.1f} | {(diff > 0).sum().item()} su {len(diff)} | {p:.4f} |")
+    stat_lines = ["", "| Confronto | Esame | differenza (punti) | vince la prima | p-value |", "|---|---|---|---|---|"]
+
+    def by_seed(cond, group):
+        rs = sorted((r for r in results if r["condizione"] == cond and r["esame"] == group),
+                    key=lambda r: r["seed"])
+        return torch.tensor([100 * r["acc. bilanciata"] for r in rs])
+
+    for first, second in PAIRS:
+        for group in [*TEST_GROUPS.values(), "Totale"]:
+            diff = by_seed(first, group) - by_seed(second, group)
+            # segni a caso: matrice (100000, n_seed) di +1 e -1
+            signs = torch.randint(0, 2, (100_000, len(diff)), generator=g) * 2 - 1
+            fake = (signs * diff).mean(1)
+            p = ((fake.abs() >= diff.mean().abs()).float().mean()).item()   # "a due code"
+            p_txt = "< 0.0001" if p < 1e-4 else f"{p:.4f}"
+            stat_lines.append(f"| {first[0]} vs {second[0]} | {group} | {diff.mean():+.1f} | "
+                              f"{(diff > 0).sum().item()} su {len(diff)} | {p_txt} |")
     stats = "\n".join(stat_lines)
     with open(OUT / f"risultati_{args.synthetic}.md", "a") as f:
         f.write(stats + "\n")
-    print("\nB contro A, seed per seed (accuratezza bilanciata):")
+    print("\nConfronti seed per seed (accuratezza bilanciata):")
     print(stats)

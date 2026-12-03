@@ -18,6 +18,7 @@ RISULTATO
 
 Uso:
     python scripts/08_generate_synthetic.py --per_class 350
+    python scripts/08_generate_synthetic.py --per_class 350 --checkpoint none --name pilot_base   (senza LoRA)
 """
 
 import argparse
@@ -32,7 +33,8 @@ from safetensors.torch import load_file
 from plant_lora.config import MODEL, PATHS
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--checkpoint", default="outputs/runs/pilot_r16/checkpoints/step_03000")
+parser.add_argument("--checkpoint", default="outputs/runs/pilot_r16/checkpoints/step_03000",
+                    help='"none" = pittore ORIGINALE senza LoRA (gruppo di controllo D)')
 parser.add_argument("--name", default="pilot_r16")
 parser.add_argument("--per_class", type=int, default=350, help="immagini per classe")
 # Con 4 immagini insieme la memoria della scheda non basta e tutto diventa lentissimo
@@ -65,7 +67,8 @@ if todo:
     vae = AutoencoderKLFlux2.from_pretrained(model_dir, subfolder="vae", torch_dtype=DTYPE).to(DEVICE)
     pipe = Flux2KleinPipeline(scheduler=FlowMatchEulerDiscreteScheduler.from_pretrained(model_dir, subfolder="scheduler"),
                               vae=vae, text_encoder=None, tokenizer=None, transformer=transformer)
-    pipe.load_lora_weights(str(PATHS.root / args.checkpoint))
+    if args.checkpoint.lower() != "none":           # "none": niente post-it, pittore originale
+        pipe.load_lora_weights(str(PATHS.root / args.checkpoint))
     pipe.set_progress_bar_config(disable=True)
 
     start = time.time()
