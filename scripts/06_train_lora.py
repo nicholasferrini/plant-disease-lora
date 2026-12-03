@@ -71,6 +71,7 @@ class TrainConfig:
     sample_steps: int = 28        # passi di "pulizia" per le immagini di prova
     guidance: float = 4.0         # quanto spingere verso la frase in generazione
     seed: int = 42
+    embeddings: str = "text_embeddings"   # file in data/cache/ con le frasi (es. text_embeddings_neutral)
 
 
 # --- Impostazioni modificabili da riga di comando -----------------------------
@@ -94,7 +95,7 @@ print(cfg)
 cache = load_file(PATHS.data_cache / "latents.safetensors")
 latents, latents_flip, labels = cache["latents"], cache["latents_flip"], cache["labels"]
 val = load_file(PATHS.data_cache / "latents_val.safetensors")
-E = load_file(PATHS.data_cache / "text_embeddings.safetensors")
+E = load_file(PATHS.data_cache / f"{cfg.embeddings}.safetensors")
 # Una "tabella" con le 3 frasi: riga 0 = sana, 1 = malata, 2 = vuota
 emb_table = torch.cat([E["healthy"], E["downy_mildew"], E["empty"]]).to(DEVICE)
 N = len(latents)

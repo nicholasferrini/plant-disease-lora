@@ -44,6 +44,8 @@ parser.add_argument("--steps", type=int, default=28)
 parser.add_argument("--guidance", type=float, default=4.0)
 parser.add_argument("--first_seed", type=int, default=10_000, help="lontano dai seed usati nei moduli 4-5")
 parser.add_argument("--labels", default="downy_mildew,healthy", help="quali classi generare")
+parser.add_argument("--embeddings", default="text_embeddings",
+                    help="file delle frasi in data/cache/ (deve essere lo stesso usato per allenare la LoRA)")
 args = parser.parse_args()
 
 DEVICE = "cuda"
@@ -59,7 +61,7 @@ todo = [p for p in plan if not p[2].exists()]       # salto quelle già generate
 print(f"Da generare: {len(todo)} su {len(plan)} (le altre ci sono già)", flush=True)
 
 if todo:
-    E = load_file(PATHS.data_cache / "text_embeddings.safetensors")
+    E = load_file(PATHS.data_cache / f"{args.embeddings}.safetensors")
     emb = {k: E[k].to(DEVICE) for k in LABELS}
     empty = E["empty"].to(DEVICE)
 
@@ -95,9 +97,13 @@ if todo:
                   f"mancano ~{per_img * (len(todo) - done) / 60:.0f} min", flush=True)
 
 # --- Metadati: una riga per immagine, per poterla rifare identica --------------------
+# Elenco TUTTE le immagini presenti nella cartella (anche classi generate in un'altra
+# esecuzione con --labels), così il metadata.csv non perde la classe fatta prima.
+all_files = sorted(OUT.glob("*_s*.png"))
 with open(OUT / "metadata.csv", "w", newline="") as f:
     w = csv.writer(f)
     w.writerow(["file", "label", "seed", "checkpoint", "guidance", "steps"])
-    for label, s, path in plan:
+    for path in all_files:
+        label, s = path.stem.rsplit("_s", 1)
         w.writerow([path.name, label, s, args.checkpoint, args.guidance, args.steps])
-print(f"Fatto: {len(plan)} immagini in {OUT.relative_to(PATHS.root)}/")
+print(f"Fatto: {len(plan)} immagini richieste, {len(all_files)} in tutto in {OUT.relative_to(PATHS.root)}/")
